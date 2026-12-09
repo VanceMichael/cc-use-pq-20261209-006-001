@@ -1,23 +1,27 @@
 import { decodeArchive, encodeArchive, MAX_ARCHIVE, MAX_PACKETS, MAX_SCHEDULE, readJson } from './bundle/archive.js';
-import { compileBundle } from './bundle/import.js';
+import { compileBundle, compileBulletin } from './bundle/import.js';
 import { decodeMatch, MAX_BUNDLE, MAX_EVENTS, MAX_SECOND } from './bundle/match.js';
+import { decodeBulletin } from './bundle/bulletin.js';
 import { int, key, MatchError } from './bundle/wire.js';
 import { parseLeague } from './competition/register.js';
 import { boundedFile, saveResult } from './desk/files.js';
 import { audit, compareGroups, matchTimeline } from './desk/ledger.js';
 import { checkReport, groupEvidence, manifest } from './desk/provenance.js';
+import { bulletinEvidence } from './desk/halftime.js';
 import { benchEvidence, discipline, leadWindows, teamReview } from './desk/summary.js';
 import { qualification } from './desk/qualification.js';
 import { scoreAt, technical } from './desk/technical.js';
 
 const commands = [
   'pack MATCH-JSON BUNDLE',
+  'pack-bulletin BULLETIN-JSON BUNDLE',
   'inspect BUNDLE',
   'archive SCHEDULE ARCHIVE [BUNDLE...]',
   'inventory ARCHIVE',
   'review ARCHIVE REPORT',
   'check ARCHIVE REPORT',
   'group ARCHIVE GROUP',
+  'bulletin ARCHIVE [GROUP|MATCH]',
   'timeline ARCHIVE MATCH FIRST LAST',
   'score-at ARCHIVE MATCH SECOND',
   'players ARCHIVE MATCH',
@@ -28,6 +32,9 @@ const commands = [
   'lead ARCHIVE MATCH',
   'qualify ARCHIVE GROUP SLOTS',
 ];
+
+const bulletinCommands = new Set(['bulletin','bulletins','flash','flashes','halftime','half-time','half-times','half','halves','half-report','halfboard','half-board','half-score']);
+const packBulletinCommands = new Set(['pack-bulletin','pack-flash','pack-half','pack-halftime','pack-half-time']);
 
 function print(response: unknown): void {
   console.log(JSON.stringify(response,null,2));
@@ -72,8 +79,20 @@ async function prepare(command:string,args:string[]):Promise<boolean> {
     print({ path:args[1],bytes:bytes.length });
     return true;
   }
+  if (packBulletinCommands.has(command) && args.length===2) {
+    const raw=readJson(await boundedFile(args[0],MAX_SCHEDULE),'editable half-time bulletin');
+    const bytes=compileBulletin(raw);
+    await saveResult(args[1],bytes);
+    print({ path:args[1],bytes:bytes.length,kind:'bulletin' });
+    return true;
+  }
   if (command==='inspect' && args.length===1) {
-    print(decodeMatch(await boundedFile(args[0],MAX_BUNDLE)));
+    const bytes=await boundedFile(args[0],MAX_BUNDLE);
+    if (bytes.subarray(0,4).toString('ascii')==='PSHB') {
+      print(decodeBulletin(bytes));
+    } else {
+      print(decodeMatch(bytes));
+    }
     return true;
   }
   if (command==='archive' && args.length>=2) {
@@ -82,7 +101,8 @@ async function prepare(command:string,args:string[]):Promise<boolean> {
     const report=audit(document,packets);
     const output=encodeArchive(document,packets);
     await saveResult(args[1],output);
-    print({ path:args[1],bytes:output.length,fixtures:report.matches.length });
+    print({ path:args[1],bytes:output.length,fixtures:report.matches.length,
+      bulletins:report.bulletins.length,duplicates:report.duplicates });
     return true;
   }
   return false;
@@ -118,6 +138,11 @@ async function query(command:string,args:string[]):Promise<boolean> {
     print(groupEvidence((await evaluate(args[0])).report,args[1]));
     return true;
   }
+  if (bulletinCommands.has(command) && (args.length===1 || args.length===2)) {
+    const report=(await evaluate(args[0])).report;
+    print(bulletinEvidence(report,args[1]));
+    return true;
+  }
   if (command==='timeline' && args.length===4) {
     const first=int(sized(args[2],MAX_EVENTS),'first event',1,MAX_EVENTS);
     const last=int(sized(args[3],MAX_EVENTS),'last event',first,MAX_EVENTS);
@@ -130,7 +155,9 @@ async function query(command:string,args:string[]):Promise<boolean> {
   }
   if (command==='players' && args.length===2) {
     const { source,report }=await evaluate(args[0]);
-    const match=report.matches.find(item=>item.fixture===key(args[1],'match'));
+    const matchId=key(args[1],'match');
+    const match=report.matches.find(item=>item.fixture===matchId)
+      ?? report.bulletins.find(item=>item.fixture===matchId);
     if (!match) {
       throw new MatchError('not-found','fixture has no admitted bundle');
     }

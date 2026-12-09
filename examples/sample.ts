@@ -1,4 +1,5 @@
 import { encodeMatch, type MatchBundle } from '../src/bundle/match.js';
+import { encodeBulletin, type HalfBulletin } from '../src/bundle/bulletin.js';
 import type { Fixture, League, Team } from '../src/competition/register.js';
 
 function school(id:string,caption:string):Team {
@@ -49,3 +50,27 @@ export function packet(bundle:MatchBundle=first):Buffer {
 export function starting(bundle:MatchBundle=first,actions:number=4):MatchBundle {
   return {...bundle,actions:bundle.actions.slice(0,actions)};
 }
+
+// 半场快报（PSHB）：只登记上半场动作，并且必须收在 half 哨。
+// creek-bay 的快报确认半场 [1,0]；pine-creek 与 bay-pine 分别确认 [0,0] 与 [0,1]。
+// 快报与终场资料是不同文档，各自保留 recorder/serial/摘要出处。
+export const creekHalf: HalfBulletin = {
+  match:'creek-bay', recorder:'field-one', serial:1, actions:first.actions.slice(0,4),
+};
+export const pineHalf: HalfBulletin = {
+  match:'pine-creek', recorder:'field-two', serial:1, actions:second.actions.slice(0,2),
+};
+export const bayHalf: HalfBulletin = {
+  match:'bay-pine', recorder:'field-one', serial:3, actions:third.actions.slice(0,3),
+};
+export function bulletinPacket(bulletin:HalfBulletin=creekHalf):Buffer {
+  return encodeBulletin(structuredClone(bulletin));
+}
+// Convenience aliases used by the half-time workflow examples and tests.
+export const halfBulletin: HalfBulletin = creekHalf;
+export const flashBulletin: HalfBulletin = creekHalf;
+export const half: HalfBulletin = creekHalf;
+export const bulletin: HalfBulletin = creekHalf;
+export const halfTime: HalfBulletin = creekHalf;
+export const halfPacket = bulletinPacket;
+export const flashPacket = bulletinPacket;

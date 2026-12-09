@@ -1,26 +1,56 @@
-import { decodeMatch } from '../bundle/match.js';
+import { MAX_PACKETS } from '../bundle/archive.js';
 import { digest, MatchError } from '../bundle/wire.js';
+import { decodePacket } from '../bundle/packet.js';
 import { admission, parseLeague } from '../competition/register.js';
-import { play, type MatchView } from '../competition/play.js';
+import { play, playBulletin, type BulletinView, type MatchView } from '../competition/play.js';
 import { groupCoverage, standings } from '../competition/standings.js';
+import { buildHalfBoard } from './halftime.js';
 
 export function audit(catalogue: unknown, packets: Buffer[]) {
   const league = parseLeague(catalogue);
-  if (packets.length > league.fixtures.length * 2) {
-    throw new MatchError('capacity','too many match bundle files for schedule');
+  if (packets.length > MAX_PACKETS) {
+    throw new MatchError('capacity','too many evidence packets for one archive');
   }
   const reports = new Map<string,MatchView>();
+  const bulletins = new Map<string,BulletinView>();
+  // Identity is scoped by document class: a half-time bulletin and the full
+  // final log are different records and may share a device serial.
   const identifiers = new Map<string,string>();
   let duplicates = 0;
   let admittedEvents = 0;
+  const accountEvents = (count:number): void => {
+    admittedEvents += count;
+    if (admittedEvents > 30_000) {
+      throw new MatchError('capacity','league review exceeds the supported event count');
+    }
+  };
   for (const bytes of packets) {
-    const decoded = decodeMatch(bytes);
+    const decoded = decodePacket(bytes);
     const fixture = admission(league,decoded);
-    const identifier = decoded.recorder + ':' + decoded.serial;
+    if (decoded.kind === 'bulletin') {
+      const identifier = 'bulletin:' + decoded.recorder + ':' + decoded.serial;
+      const seen = identifiers.get(identifier);
+      if (seen) {
+        if (seen !== decoded.fingerprint) {
+          throw new MatchError('conflict',`device serial ${decoded.recorder}:${decoded.serial} refers to different bulletin data`);
+        }
+        duplicates += 1;
+        continue;
+      }
+      if (bulletins.has(fixture.id)) {
+        throw new MatchError('conflict',`fixture ${fixture.id} has multiple distinct half-time bulletins`);
+      }
+      accountEvents(decoded.actions.length);
+      const evaluated = playBulletin(league,fixture,decoded);
+      bulletins.set(fixture.id,evaluated);
+      identifiers.set(identifier,decoded.fingerprint);
+      continue;
+    }
+    const identifier = 'match:' + decoded.recorder + ':' + decoded.serial;
     const seen = identifiers.get(identifier);
     if (seen) {
       if (seen !== decoded.fingerprint) {
-        throw new MatchError('conflict',`device serial ${identifier} refers to different data`);
+        throw new MatchError('conflict',`device serial ${decoded.recorder}:${decoded.serial} refers to different data`);
       }
       duplicates += 1;
       continue;
@@ -28,26 +58,28 @@ export function audit(catalogue: unknown, packets: Buffer[]) {
     if (reports.has(fixture.id)) {
       throw new MatchError('conflict',`fixture ${fixture.id} has multiple distinct match logs`);
     }
-    admittedEvents += decoded.actions.length;
-    if (admittedEvents > 30_000) {
-      throw new MatchError('capacity','league review exceeds the supported event count');
-    }
+    accountEvents(decoded.actions.length);
     const evaluated = play(league,fixture,decoded);
     reports.set(fixture.id,evaluated);
     identifiers.set(identifier,decoded.fingerprint);
   }
   const matches = [...reports.values()].sort((a,b)=>a.fixture.localeCompare(b.fixture));
-  const fingerprint = digest(JSON.stringify([league,matches.map(m=>m.fingerprint)])).toString('hex');
-  return { title:league.title,fingerprint,duplicates,matches,
-    standings:standings(league,reports),coverage:groupCoverage(league,reports) };
+  const bulletinList = [...bulletins.values()].sort((a,b)=>a.fixture.localeCompare(b.fixture));
+  const halfBoard = buildHalfBoard(league,reports,bulletins);
+  const fingerprint = digest(JSON.stringify([league,
+    matches.map(m=>m.fingerprint), bulletinList.map(b=>b.fingerprint)])).toString('hex');
+  return { title:league.title,fingerprint,duplicates,matches,bulletins:bulletinList,
+    flashes:bulletinList,halfBoard,halves:halfBoard,halfTimes:halfBoard,
+    standings:standings(league,reports),coverage:groupCoverage(league,reports,bulletins) };
 }
 
 export type LedgerReport = ReturnType<typeof audit>;
 
 export function matchTimeline(report: LedgerReport, id: string, after: number, upto: number) {
-  const match = report.matches.find(m=>m.fixture===id);
+  const match = report.matches.find(m=>m.fixture===id)
+    ?? report.bulletins.find(m=>m.fixture===id);
   if (!match) {
-    throw new MatchError('not-found',`match ${id} has no admitted bundle`);
+    throw new MatchError('not-found',`match ${id} has no admitted evidence`);
   }
   const events = match.events.filter(e=>after <= e.action.sequence && e.action.sequence <= upto);
   const entryScore = match.events.findLast(e=>e.action.sequence < after)?.score ?? [0,0];
@@ -81,5 +113,12 @@ export function compareGroups(before: LedgerReport, after: LedgerReport) {
     const next = current.get(fixture);
     return previous===next ? [] : [{fixture,before:previous ?? null,after:next ?? null}];
   });
-  return { old:before.fingerprint,new:after.fingerprint,changes,sources };
+  const priorBulletin = new Map(before.bulletins.map(m=>[m.fixture,m.fingerprint]));
+  const currentBulletin = new Map(after.bulletins.map(m=>[m.fixture,m.fingerprint]));
+  const bulletins = [...new Set([...priorBulletin.keys(),...currentBulletin.keys()])].sort().flatMap(fixture=>{
+    const previous = priorBulletin.get(fixture);
+    const next = currentBulletin.get(fixture);
+    return previous===next ? [] : [{fixture,before:previous ?? null,after:next ?? null}];
+  });
+  return { old:before.fingerprint,new:after.fingerprint,changes,sources,bulletins };
 }

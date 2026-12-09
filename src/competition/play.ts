@@ -1,8 +1,9 @@
 import type { Action, DecodedMatch } from '../bundle/match.js';
+import type { DecodedBulletin } from '../bundle/bulletin.js';
 import { MatchError } from '../bundle/wire.js';
 import { roster, type Fixture, type League, type Player, type Team } from './register.js';
 
-type MatchPhase = 'scheduled' | 'first' | 'interval' | 'second' | 'finished';
+export type MatchPhase = 'scheduled' | 'first' | 'interval' | 'second' | 'finished';
 type Pair<T> = [T,T];
 
 interface Squad {
@@ -44,6 +45,11 @@ export interface MatchView {
   score: Pair<number>;
   lineups: Pair<Lineup>;
   events: EventView[];
+}
+
+export interface BulletinView extends MatchView {
+  document: 'bulletin';
+  halfSecond: number;
 }
 
 function squad(team: Team, starters: number[]): Squad {
@@ -188,4 +194,20 @@ export function play(league: League, fixture: Fixture, packet: DecodedMatch): Ma
   }
   return { fixture:fixture.id,device:packet.recorder,serial:packet.serial,fingerprint:packet.fingerprint,
     phase,lastSecond,halfScore,score,lineups:[lineup(squads[0]),lineup(squads[1])],events };
+}
+
+/**
+ * A half-time bulletin is evaluated with the exact same schedule, roster and
+ * event-order rules as a full log, but it is only a valid flash when its
+ * written stream closes on the half-time whistle: the engine must reach the
+ * interval phase with a confirmed half score. The bulletin never continues
+ * into the second half and is never promoted into a result.
+ */
+export function playBulletin(league: League, fixture: Fixture, packet: DecodedBulletin): BulletinView {
+  const view = play(league, fixture, packet as DecodedMatch);
+  const last = packet.actions.at(-1);
+  if (view.phase !== 'interval' || view.halfScore === null || !last || last.kind !== 'half') {
+    throw new MatchError('rules','half-time bulletin must end at the half-time whistle');
+  }
+  return { ...view, document:'bulletin', halfSecond:last.second };
 }

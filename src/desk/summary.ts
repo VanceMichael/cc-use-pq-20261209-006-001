@@ -90,13 +90,21 @@ export function teamReview(report:LedgerReport,catalogue:unknown,teamValue:strin
     throw new MatchError('not-found',`team ${team} does not occur in report`);
   }
   const reported=new Map(report.matches.map(m=>[m.fixture,m]));
+  const halves=new Map(report.halfBoard.map(row=>[row.fixture,row]));
   const scheduled=league.fixtures.filter(f=>f.home===team||f.away===team);
   const fixtures=scheduled.map(f=>{
     const found=reported.get(f.id);
+    const half=halves.get(f.id) ?? null;
     const index=f.home===team?0:1;
     return { fixture:f.id,opponent:index===0?f.away:f.home,atHome:index===0,
       result:found?.phase==='finished' ? [found.score[index],found.score[1-index]] : null,
-      stage:found?.phase ?? 'scheduled',evidence:found?.fingerprint ?? null };
+      stage:found?.phase ?? (half?.hasBulletin ? 'interval' : 'scheduled'),
+      evidence:found?.fingerprint ?? null,
+      halfScore:half?.halfScore ?? null,
+      halfSource:half?.halfSource ? { kind:half.halfSource.kind, checksum:half.halfSource.checksum,
+        recordedBy:half.halfSource.device, serial:half.halfSource.serial } : null,
+      bulletin:half?.bulletin ? { checksum:half.bulletin.checksum, recordedBy:half.bulletin.device,
+        serial:half.bulletin.serial, score:half.bulletin.score } : null };
   });
   return { team,row,source:report.fingerprint,fixtures,goals:collectGoals(report,league,team) };
 }
@@ -111,7 +119,8 @@ interface Progression {
 export function leadWindows(report:LedgerReport,catalogue:unknown,fixtureValue:string) {
   const league=parseLeague(catalogue);
   const fixture=fixtureFor(league,key(fixtureValue,'fixture'));
-  const match=report.matches.find(row=>row.fixture===fixture.id);
+  const match=report.matches.find(row=>row.fixture===fixture.id)
+    ?? report.bulletins.find(row=>row.fixture===fixture.id);
   if (!match) {
     throw new MatchError('not-found','match does not yet have accepted evidence');
   }

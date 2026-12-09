@@ -1,5 +1,5 @@
 import type { Fixture, League } from './register.js';
-import type { MatchView } from './play.js';
+import type { BulletinView, MatchView } from './play.js';
 
 export interface Ranking {
   team: string;
@@ -70,22 +70,25 @@ export function standings(league: League, matchReports: Map<string,MatchView>): 
   return rankings;
 }
 
-export function groupCoverage(league: League, reports: Map<string,MatchView>) {
-  const groups = new Map<string,{ group:string; total:number; pending:string[]; ongoing:string[]; final:string[] }>();
+export function groupCoverage(league: League, reports: Map<string,MatchView>, bulletins: Map<string,BulletinView> = new Map()) {
+  const groups = new Map<string,{ group:string; total:number; pending:string[]; half:string[]; ongoing:string[]; final:string[] }>();
   const identifiers = new Map(league.teams.map(t=>[t.id,t.group]));
   for (const team of league.teams) {
     if (!groups.has(team.group)) {
-      groups.set(team.group,{group:team.group,total:0,pending:[],ongoing:[],final:[]});
+      groups.set(team.group,{group:team.group,total:0,pending:[],half:[],ongoing:[],final:[]});
     }
   }
   for (const fixture of league.fixtures) {
     const info = groups.get(identifiers.get(fixture.home)!)!;
     const view = reports.get(fixture.id);
+    const bulletin = bulletins.get(fixture.id);
     info.total += 1;
     if (view?.phase === 'finished') {
       info.final.push(fixture.id);
     } else if (view) {
       info.ongoing.push(fixture.id);
+    } else if (bulletin) {
+      info.half.push(fixture.id);
     } else {
       info.pending.push(fixture.id);
     }

@@ -43,7 +43,7 @@ function jersey(reader: Reader): number {
   return int(reader.u8(),'jersey',1,99);
 }
 
-function readAction(record: Reader): Action {
+export function readAction(record: Reader): Action {
   const tag = record.u8();
   const kind = codes[tag];
   if (!kind) {
@@ -99,7 +99,7 @@ function writeSide(writer: Writer, value: Side): void {
   writer.u8(value === 'home' ? 0 : 1);
 }
 
-function writeAction(event: Action): Buffer {
+export function writeAction(event: Action): Buffer {
   const writer = new Writer();
   writer.u8(int(codes.indexOf(event.kind),'record tag',0,codes.length - 1));
   writer.u16(int(event.sequence,'sequence',1,MAX_EVENTS));

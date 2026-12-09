@@ -90,7 +90,8 @@ export function technical(catalogue: unknown, match: MatchView) {
 }
 
 export function scoreAt(report: LedgerReport, match: string, value: number) {
-  const source = report.matches.find(row=>row.fixture===match);
+  const source = report.matches.find(row=>row.fixture===match)
+    ?? report.bulletins.find(row=>row.fixture===match);
   if (!source) {
     throw new MatchError('not-found',`match ${match} does not have a report`);
   }

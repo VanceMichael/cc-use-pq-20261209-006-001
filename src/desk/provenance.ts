@@ -1,10 +1,12 @@
 import { MAX_PACKETS } from '../bundle/archive.js';
-import { decodeMatch } from '../bundle/match.js';
 import { digest, int, key, MatchError } from '../bundle/wire.js';
+import { decodePacket, type PacketKind } from '../bundle/packet.js';
 import { parseLeague } from '../competition/register.js';
 import { audit, type LedgerReport } from './ledger.js';
+import { bulletinDtos } from './halftime.js';
 
 interface MatchCopy {
+  kind: PacketKind;
   fixture:string;
   recorder:string;
   serial:number;
@@ -18,12 +20,12 @@ export function manifest(catalogue:unknown, files:Buffer[]): { catalogueFingerpr
   const league=parseLeague(catalogue);
   const packets=new Map<string,MatchCopy>();
   for (const data of files) {
-    const source=decodeMatch(data);
+    const source=decodePacket(data);
     const entry=packets.get(source.fingerprint);
     if (entry) {
       entry.appearances+=1;
     } else {
-      packets.set(source.fingerprint,{fixture:source.match,recorder:source.recorder,serial:source.serial,
+      packets.set(source.fingerprint,{kind:source.kind,fixture:source.match,recorder:source.recorder,serial:source.serial,
         checksum:source.fingerprint,bytes:data.length,appearances:1});
     }
   }
@@ -46,7 +48,10 @@ export function groupEvidence(report:LedgerReport, groupValue:string) {
       sequence:event.action.sequence,second:event.action.second,credited:event.awarded,score:event.score,
     })),
   }));
-  return {group,source:report.fingerprint,rows,coverage,matches};
+  const halfBoard=report.halfBoard.filter(row=>row.group===group);
+  const bulletins=bulletinDtos(halfBoard);
+  return {group,source:report.fingerprint,rows,coverage,matches,halfBoard,halves:halfBoard,
+    halfTimes:halfBoard,bulletins};
 }
 
 function firstDifference(left:unknown,right:unknown,path:string):string|null {
